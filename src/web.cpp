@@ -1,0 +1,201 @@
+#include <Arduino.h>
+#include <WebServer.h>
+#include <WiFi.h>
+#include "Module.h"
+
+namespace {
+
+WebServer server(web_port);
+
+const char index_html[] PROGMEM = R"rawliteral(
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>環境感測器</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; padding: 2rem; background: #f1f5f9; color: #0f172a; }
+    main { max-width: 760px; margin: auto; }
+    h1 { margin-top: 0; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 1rem; }
+    .card { padding: 1.25rem; border-radius: 12px; background: white; box-shadow: 0 2px 8px #0f172a14; }
+    .label { color: #475569; }
+    .value { margin-top: .5rem; font-size: 2rem; font-weight: 650; }
+    .status { color: #475569; }
+    .camera { margin-top: 2rem; }
+    .camera img { display: block; width: 100%; max-width: 640px; min-height: 180px; margin-top: 1rem; object-fit: contain; background: #1e293b; border-radius: 12px; }
+    button { padding: .75rem 1rem; border: 0; border-radius: 8px; background: #2563eb; color: white; font-size: 1rem; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: wait; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>環境感測器</h1>
+    <p id="status">正在讀取資料…</p>
+    <section class="grid">
+      <article class="card"><div class="label">氣壓</div><div class="value"><span id="pressure">--</span> <small>hPa</small></div></article>
+      <article class="card"><div class="label">溫度</div><div class="value"><span id="temperature">--</span> <small>°C</small></div></article>
+      <article class="card"><div class="label">濕度</div><div class="value"><span id="humidity">--</span> <small>%</small></div></article>
+      <article class="card"><div class="label">亮度</div><div class="value"><span id="light">--</span> <small>ADC</small></div></article>
+    </section>
+    <section class="camera">
+      <h2>相機預覽</h2>
+      <p id="camera-status" class="status">每 10 秒更新預覽</p>
+      <button id="capture-button" type="button">拍照並存入 SD 卡</button>
+      <img id="camera-image" alt="尚無相機影像">
+    </section>
+  </main>
+  <script>
+    const show = (id, value, digits = 1) => {
+      document.getElementById(id).textContent =
+        value === null ? '--' : Number(value).toFixed(digits);
+    };
+
+    async function updateReadings() {
+      const status = document.getElementById('status');
+      try {
+        const response = await fetch('/data', { cache: 'no-store' });
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        const data = await response.json();
+        show('pressure', data.pressure, 2);
+        show('temperature', data.temperature, 1);
+        show('humidity', data.humidity, 1);
+        show('light', data.light, 0);
+        status.textContent = '每 2 秒更新 · 最後更新：' + new Date().toLocaleTimeString();
+      } catch (error) {
+        status.textContent = '讀取資料失敗，將自動重試。';
+      }
+    }
+
+    const photo = document.getElementById('camera-image');
+    const cameraStatus = document.getElementById('camera-status');
+
+    function updatePreview() {
+      const oldObjectUrl = photo.dataset.objectUrl;
+      photo.onload = () => {
+        if (oldObjectUrl) URL.revokeObjectURL(oldObjectUrl);
+        delete photo.dataset.objectUrl;
+        cameraStatus.textContent = '預覽更新：' + new Date().toLocaleTimeString();
+      };
+      photo.onerror = () => {
+        cameraStatus.textContent = '預覽讀取失敗，將自動重試。';
+      };
+      photo.src = '/preview?t=' + Date.now();
+    }
+
+    async function capturePhoto() {
+      const button = document.getElementById('capture-button');
+      button.disabled = true;
+      cameraStatus.textContent = '正在拍照並存入 SD 卡…';
+      try {
+        const response = await fetch('/capture?t=' + Date.now(), { cache: 'no-store' });
+        if (!response.ok) throw new Error(await response.text());
+
+        const imageUrl = URL.createObjectURL(await response.blob());
+        const oldObjectUrl = photo.dataset.objectUrl;
+        photo.onload = () => {
+          if (oldObjectUrl) URL.revokeObjectURL(oldObjectUrl);
+          photo.dataset.objectUrl = imageUrl;
+          cameraStatus.textContent = '已存入 SD 卡：' +
+            (response.headers.get('X-SD-File') || '完成');
+        };
+        photo.onerror = () => {
+          URL.revokeObjectURL(imageUrl);
+          cameraStatus.textContent = '照片已儲存，但無法顯示影像。';
+        };
+        photo.src = imageUrl;
+      } catch (error) {
+        cameraStatus.textContent = '拍照或 SD 卡存檔失敗：' + error.message;
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    updateReadings();
+    setInterval(updateReadings, 2000);
+    updatePreview();
+    setInterval(updatePreview, 10000);
+    document.getElementById('capture-button').addEventListener('click', capturePhoto);
+  </script>
+</body>
+</html>
+)rawliteral";
+
+void handleReadings() {
+  SensorData sensors{};
+  uint16_t light = 0;
+  const bool hasSensors = sensor_queue != nullptr &&
+      xQueuePeek(sensor_queue, &sensors, 0) == pdPASS;
+  const bool hasLight = light_queue != nullptr &&
+      xQueuePeek(light_queue, &light, 0) == pdPASS;
+
+  String json;
+  json.reserve(96);
+  json = "{\"pressure\":";
+  if (hasSensors) json += String(sensors.hpa, 2);
+  else json += "null";
+  json += ",\"temperature\":";
+  if (hasSensors) json += String(sensors.temp, 2);
+  else json += "null";
+  json += ",\"humidity\":";
+  if (hasSensors) json += String(sensors.humi, 2);
+  else json += "null";
+  json += ",\"light\":";
+  if (hasLight) json += String(light);
+  else json += "null";
+  json += "}";
+  server.send(200, "application/json", json);
+}
+
+void sendCameraImage(bool saveToSd) {
+  uint8_t *jpg_buf = nullptr;
+  const int jpg_len = cam_capture(&jpg_buf);
+  if (jpg_len <= 0 || jpg_buf == nullptr) {
+    cam_release(jpg_buf);
+    server.send(500, "text/plain", "Camera capture failed");
+    return;
+  }
+
+  String file_name;
+  if (saveToSd && !sd_save_buffer(jpg_buf, static_cast<size_t>(jpg_len), file_name)) {
+    cam_release(jpg_buf);
+    server.send(503, "text/plain", "SD card save failed");
+    return;
+  }
+
+  if (saveToSd) server.sendHeader("X-SD-File", file_name);
+  server.sendHeader("Cache-Control", "no-store");
+  server.setContentLength(static_cast<size_t>(jpg_len));
+  server.send(200, "image/jpeg", "");
+  const size_t sent = server.client().write(jpg_buf, static_cast<size_t>(jpg_len));
+  if (sent != static_cast<size_t>(jpg_len)) {
+    Serial.println("Camera image response was incomplete.");
+  }
+  cam_release(jpg_buf);
+}
+
+void handlePreview() {
+  sendCameraImage(false);
+}
+
+void handleCapture() {
+  sendCameraImage(true);
+}
+
+}
+
+void web_task(void *pvParameters) {
+  server.on("/", HTTP_GET, []() {
+    server.send_P(200, "text/html; charset=utf-8", index_html);
+  });
+  server.on("/data", HTTP_GET, handleReadings);
+  server.on("/preview", HTTP_GET, handlePreview);
+  server.on("/capture", HTTP_GET, handleCapture);
+  server.begin();
+
+  for (;;) {
+    server.handleClient();
+    vTaskDelay(10 / portTICK_PERIOD_MS);
+  }
+}

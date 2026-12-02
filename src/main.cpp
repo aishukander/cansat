@@ -1,0 +1,93 @@
+#include <Arduino.h>
+#include <WiFi.h>
+#include "Module.h"
+
+QueueHandle_t sensor_queue = nullptr;
+QueueHandle_t light_queue = nullptr;
+
+void setup() {
+  Serial.begin(115200);
+
+  pinMode(board_led, OUTPUT);
+
+  if (!wifi_init()) {
+    Serial.println("wifi connect failed, restarting...");
+    vTaskDelay(1000 / portTICK_PERIOD_MS);
+    ESP.restart();
+    return;
+  }
+
+  if (!BME_init()) {
+    Serial.println("BME init failed, restarting...");
+    vTaskDelay(1000 / portTICK_PERIOD_MS);
+    ESP.restart();
+    return;
+  }
+
+  if (!cam_init()) {
+    Serial.println("Camera init failed, restarting...");
+    vTaskDelay(1000 / portTICK_PERIOD_MS);
+    ESP.restart();
+    return;
+  }
+
+  if (!sd_init()) {
+    Serial.println("SD card unavailable; captures cannot be saved.");
+  }
+
+  sensor_queue = xQueueCreate(1, sizeof(SensorData));
+  if (sensor_queue == nullptr) {
+    Serial.println("Sensor queue creation failed, restarting...");
+    vTaskDelay(1000 / portTICK_PERIOD_MS);
+    ESP.restart();
+    return;
+  }
+
+  light_queue = xQueueCreate(1, sizeof(uint16_t));
+  if (light_queue == nullptr) {
+    Serial.println("Light queue creation failed, restarting...");
+    vTaskDelay(1000 / portTICK_PERIOD_MS);
+    ESP.restart();
+    return;
+  }
+
+  xTaskCreate(sensor_task, "Sensors", 2048, NULL, 1, NULL);
+  xTaskCreate(web_task, "Web_Server", 8192, NULL, 1, NULL);
+  xTaskCreate(light_task, "Light", 2048, NULL, 1, NULL);
+
+  for(uint8_t i = 0; i < 4; ++i) {
+    digitalWrite(board_led, HIGH);
+    vTaskDelay(200 / portTICK_PERIOD_MS);
+    digitalWrite(board_led, LOW);
+    vTaskDelay(200 / portTICK_PERIOD_MS);
+  }
+}
+
+void loop() {
+}
+
+bool wifi_init() {
+  Serial.println();
+  Serial.print("connecting to WiFi SSID: ");
+  Serial.println(ssid);
+
+  WiFi.begin(ssid, password);
+  const uint32_t startTime = millis();
+
+  while (WiFi.status() != WL_CONNECTED) {
+    if (millis() - startTime >= wifi_connect_timeout_ms) {
+      Serial.println();
+      Serial.println("WiFi connection timeout.");
+      return false;
+    }
+
+    vTaskDelay(500 / portTICK_PERIOD_MS);
+    Serial.print(".");
+  }
+
+  Serial.println("");
+  Serial.println("WiFi connected.");
+  Serial.print("IP address: ");
+  Serial.println(WiFi.localIP());
+  return true;
+}
