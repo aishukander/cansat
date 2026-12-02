@@ -28,10 +28,11 @@ void sensor_task(void *pvParameters) {
     int humiRaw = (((uint32_t)data[6]) << 8)
                 | (((uint32_t)data[7]));
 
+    const float temperature = adjust_temp(tempRaw);
     SensorData reading = {
-      1013.25f - (hpaRaw - 411000) * 0.00171f,
-      25.0f + (tempRaw - 520000) * 0.000315f,
-      constrain((humiRaw - 21000) * 0.0055f, 0.0f, 100.0f)
+      adjust_hpa(hpaRaw),
+      temperature,
+      adjust_humi(humiRaw)
     };
     if (xQueueOverwrite(sensor_queue, &reading) != pdPASS) {
       Serial.println("Sensor queue update failed.");
