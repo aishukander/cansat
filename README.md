@@ -14,13 +14,7 @@ Create the ignored credentials header from the template, then edit it:
 cp include/secrets.example.h include/secrets.h
 ```
 
-Build, upload, and open the serial monitor:
-
-```sh
-pio run -e cansat_satellite
-pio run -e cansat_satellite -t upload
-pio device monitor -b 115200
-```
+Build, upload, and open the serial monitor.
 
 The device prints its Wi-Fi IP address during startup. Open `http://<device-ip>/` to use the dashboard. Do not commit `include/secrets.h`.
 
