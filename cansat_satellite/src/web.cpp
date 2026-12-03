@@ -162,7 +162,7 @@ bool send_if_changed(EventStreamClient &stream, const char *name,
 }
 
 void accept_event_client() {
-  WiFiClient incoming = event_server.available();
+  WiFiClient incoming = event_server.accept();
   if (!incoming) return;
 
   incoming.setTimeout(100);

@@ -59,6 +59,7 @@ struct IMUData {
 struct IMUCaptureRequest {
   uint32_t event_id;
   float acceleration;
+  bool remote_capture;
 };
 
 struct IMUEvent {
@@ -91,6 +92,8 @@ void imu_complete_event_capture(uint32_t event_id, bool saved, const char *file_
 String imu_event_lora_json(uint32_t event_id, float acceleration, bool saved,
                            const char *file_name);
 void lora_queue_imu_event(const String &event_json);
+void lora_queue_remote_capture_result(uint32_t request_id, bool saved,
+                                      const char *file_name);
 void showSettings();
 
 void BME_read(uint8_t reg, uint8_t *buf, uint8_t len);
@@ -116,5 +119,6 @@ void imu_task(void *pvParameters);
 void lora_return_task(void *pvParameters);
 void lora_tx_task(void *pvParameters);
 void lora_rx_task(void *pvParameters);
+void lora_command_task(void *pvParameters);
 
 #endif

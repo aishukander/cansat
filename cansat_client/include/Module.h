@@ -23,6 +23,7 @@ extern volatile uint32_t lora_rx_bytes;
 
 bool wifi_init();
 bool lora_init();
+bool lora_send_capture_command(uint32_t request_id);
 
 void lora_rx_task(void *pvParameters);
 void web_task(void *pvParameters);

@@ -212,14 +212,23 @@ void imu_capture_task(void *pvParameters) {
     const bool saved = jpg_len > 0 && jpg_buf != nullptr &&
         sd_save_buffer(jpg_buf, static_cast<size_t>(jpg_len), file_name);
     cam_release(jpg_buf);
-    imu_complete_event_capture(request.event_id, saved,
-                               saved ? file_name.c_str() : nullptr);
-    lora_queue_imu_event(imu_event_lora_json(
-        request.event_id, request.acceleration, saved,
-        saved ? file_name.c_str() : nullptr));
-    if (!saved) {
-      Serial.printf("IMU event %lu image capture or SD save failed.\n",
-                    static_cast<unsigned long>(request.event_id));
+    if (request.remote_capture) {
+      lora_queue_remote_capture_result(
+          request.event_id, saved, saved ? file_name.c_str() : nullptr);
+      if (!saved) {
+        Serial.printf("Remote capture %lu failed.\n",
+                      static_cast<unsigned long>(request.event_id));
+      }
+    } else {
+      imu_complete_event_capture(request.event_id, saved,
+                                 saved ? file_name.c_str() : nullptr);
+      lora_queue_imu_event(imu_event_lora_json(
+          request.event_id, request.acceleration, saved,
+          saved ? file_name.c_str() : nullptr));
+      if (!saved) {
+        Serial.printf("IMU event %lu image capture or SD save failed.\n",
+                      static_cast<unsigned long>(request.event_id));
+      }
     }
   }
 

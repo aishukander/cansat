@@ -1,20 +1,132 @@
 #include <Arduino.h>
+#include <stdint.h>
+#include <string.h>
 #include "Module.h"
 
 HardwareSerial& Lora_Serial = Serial1;
 
-void lora_queue_imu_event(const String &event_json) {
+namespace {
+
+constexpr size_t recent_capture_id_count = 8;
+struct CaptureRequestState {
+  uint32_t request_id = 0;
+  bool completed = false;
+  bool saved = false;
+  char file_name[24] = {};
+};
+
+CaptureRequestState capture_requests[recent_capture_id_count] = {};
+size_t recent_capture_id_next = 0;
+portMUX_TYPE capture_requests_mux = portMUX_INITIALIZER_UNLOCKED;
+
+void queue_lora_message(const String &message) {
   if (lora_tx_queue == nullptr) {
-    Serial.println("LoRa TX queue is unavailable; IMU event was not sent.");
+    Serial.println("LoRa TX queue is unavailable; event was not sent.");
     return;
   }
-  String* event_tx_data = new String(event_json);
-  if (event_tx_data == nullptr) {
-    Serial.println("Failed to allocate IMU event LoRa TX data.");
-  } else if (xQueueSend(lora_tx_queue, &event_tx_data, portMAX_DELAY) != pdPASS) {
-    Serial.println("Failed to send IMU event to lora_tx_queue.");
-    delete event_tx_data;
+  String *tx_data = new String(message);
+  if (tx_data == nullptr) {
+    Serial.println("Failed to allocate LoRa TX data.");
+  } else if (xQueueSendToFront(lora_tx_queue, &tx_data, portMAX_DELAY) != pdPASS) {
+    Serial.println("Failed to queue LoRa TX data.");
+    delete tx_data;
   }
+}
+
+bool get_capture_request(uint32_t request_id, CaptureRequestState &state) {
+  bool found = false;
+  portENTER_CRITICAL(&capture_requests_mux);
+  for (const CaptureRequestState &cached : capture_requests) {
+    if (cached.request_id == request_id) {
+      state = cached;
+      found = true;
+      break;
+    }
+  }
+  portEXIT_CRITICAL(&capture_requests_mux);
+  return found;
+}
+
+void remember_capture_request(uint32_t request_id) {
+  portENTER_CRITICAL(&capture_requests_mux);
+  capture_requests[recent_capture_id_next] = {request_id, false, false, {}};
+  recent_capture_id_next = (recent_capture_id_next + 1) % recent_capture_id_count;
+  portEXIT_CRITICAL(&capture_requests_mux);
+}
+
+void remember_capture_result(uint32_t request_id, bool saved, const char *file_name) {
+  portENTER_CRITICAL(&capture_requests_mux);
+  CaptureRequestState *state = nullptr;
+  for (CaptureRequestState &cached : capture_requests) {
+    if (cached.request_id == request_id) {
+      state = &cached;
+      break;
+    }
+  }
+  if (state == nullptr) {
+    state = &capture_requests[recent_capture_id_next];
+    recent_capture_id_next = (recent_capture_id_next + 1) % recent_capture_id_count;
+    state->request_id = request_id;
+  }
+  state->completed = true;
+  state->saved = saved;
+  state->file_name[0] = '\0';
+  if (saved && file_name != nullptr) {
+    strncpy(state->file_name, file_name, sizeof(state->file_name) - 1);
+    state->file_name[sizeof(state->file_name) - 1] = '\0';
+  }
+  portEXIT_CRITICAL(&capture_requests_mux);
+}
+
+bool parse_remote_capture_command(const String &command, uint32_t &request_id) {
+  constexpr char prefix[] = "CMD,CAPTURE,";
+  if (!command.startsWith(prefix)) return false;
+
+  const String id_text = command.substring(sizeof(prefix) - 1);
+  if (id_text.length() == 0) return false;
+
+  uint32_t parsed_id = 0;
+  for (size_t i = 0; i < id_text.length(); ++i) {
+    const char digit = id_text[i];
+    if (digit < '0' || digit > '9') return false;
+    const uint32_t value = static_cast<uint32_t>(digit - '0');
+    if (parsed_id > (UINT32_MAX - value) / 10) return false;
+    parsed_id = parsed_id * 10 + value;
+  }
+  if (parsed_id == 0) return false;
+
+  request_id = parsed_id;
+  return true;
+}
+
+}
+
+void lora_queue_imu_event(const String &event_json) {
+  queue_lora_message(event_json);
+}
+
+void lora_queue_remote_capture_result(uint32_t request_id, bool saved,
+                                      const char *file_name) {
+  remember_capture_result(request_id, saved, file_name);
+  String json;
+  json.reserve(128);
+  json = "{\"event\":\"remote_capture\",\"id\":";
+  json += String(request_id);
+  json += ",\"saved\":";
+  json += saved ? "true" : "false";
+  json += ",\"file\":\"";
+  if (saved && file_name != nullptr) json += file_name;
+  json += "\"}";
+  queue_lora_message(json);
+}
+
+static void queue_remote_capture_ack(uint32_t request_id) {
+  String json;
+  json.reserve(80);
+  json = "{\"event\":\"remote_capture\",\"id\":";
+  json += String(request_id);
+  json += ",\"status\":\"accepted\"}";
+  queue_lora_message(json);
 }
 
 void lora_return_task(void *pvParameters) {
@@ -103,6 +215,43 @@ void lora_rx_task(void *pvParameters) {
       }
     }
     vTaskDelay(pdMS_TO_TICKS(100));
+  }
+}
+
+void lora_command_task(void *pvParameters) {
+  for (;;) {
+    String *command = nullptr;
+    if (xQueueReceive(lora_rx_queue, &command, portMAX_DELAY) != pdPASS ||
+        command == nullptr) {
+      continue;
+    }
+
+    uint32_t request_id = 0;
+    if (parse_remote_capture_command(*command, request_id)) {
+      CaptureRequestState cached;
+      if (get_capture_request(request_id, cached)) {
+        if (cached.completed) {
+          lora_queue_remote_capture_result(
+              request_id, cached.saved,
+              cached.saved ? cached.file_name : nullptr);
+        } else {
+          queue_remote_capture_ack(request_id);
+        }
+      } else {
+        remember_capture_request(request_id);
+        const IMUCaptureRequest request{request_id, 0.0f, true};
+        if (imu_capture_queue != nullptr &&
+            xQueueSend(imu_capture_queue, &request, 0) == pdPASS) {
+          queue_remote_capture_ack(request_id);
+        } else {
+          Serial.println("Remote capture queue full; request rejected.");
+          lora_queue_remote_capture_result(request_id, false, nullptr);
+        }
+      }
+    } else if (command->startsWith("CMD,")) {
+      Serial.printf("Unknown or invalid LoRa command: %s\n", command->c_str());
+    }
+    delete command;
   }
 }
 

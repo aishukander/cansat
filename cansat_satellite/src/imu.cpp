@@ -308,7 +308,7 @@ void imu_task(void *pvParameters) {
           last_capture_ms = now_ms;
           ++event_id;
           imu_record_event(event_id, acceleration_magnitude);
-          const IMUCaptureRequest request{event_id, acceleration_magnitude};
+          const IMUCaptureRequest request{event_id, acceleration_magnitude, false};
           if (imu_capture_queue == nullptr ||
               xQueueSend(imu_capture_queue, &request, 0) != pdPASS) {
             Serial.println("IMU event capture queue full; image was not queued.");

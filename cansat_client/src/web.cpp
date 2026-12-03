@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <WebServer.h>
+#include <esp_system.h>
 #include "Module.h"
 
 //  這些資料只有 web_task 會讀寫，所以不需要鎖
@@ -13,7 +14,12 @@ struct Record {
   String json;
   uint32_t updated_ms = 0;
 };
-Record sensor_record, gps_record, imu_record, event_record;
+Record sensor_record, gps_record, imu_record, event_record, remote_capture_record;
+uint32_t next_capture_request_id = 1;
+uint32_t active_capture_request_id = 0;
+uint32_t next_capture_retry_ms = 0;
+
+constexpr uint32_t capture_retry_interval_ms = 3000;
 
 String recent[log_size];
 int recent_next = 0;
@@ -31,6 +37,8 @@ main{max-width:640px;margin:auto}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}
 .card{background:white;border-radius:10px;padding:12px}
 .value{font-size:1.4rem;font-weight:600;margin-top:4px;overflow-wrap:anywhere}
+button{padding:10px 14px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-size:1rem}
+button:disabled{opacity:.6}
 </style>
 </head>
 <body>
@@ -63,6 +71,9 @@ main{max-width:640px;margin:auto}
 </div>
 <h2>IMU 警報</h2>
 <p class="card" id="imu-event" role="status" aria-live="polite">尚未收到加速度超限事件</p>
+<h2>遠端拍照</h2>
+<button id="capture-button" type="button">要求 satellite 拍照並存入 SD 卡</button>
+<p class="card" id="capture-status" role="status" aria-live="polite">尚未要求拍照</p>
 <h2>最近收到的資料</h2>
 <pre class="card" id="log" style="white-space:pre-wrap;overflow-wrap:anywhere">--</pre>
 </main>
@@ -71,6 +82,46 @@ const $ = id => document.getElementById(id);
 const put = (id, v) => $(id).textContent = v ?? '--';
 const parse = s => { try { return JSON.parse(s); } catch (e) { return null; } };
 const age = s => s < 0 ? '' : s + ' 秒前';
+const captureButton = $('capture-button');
+let pendingCaptureId = null;
+
+function updateRemoteCapture(line) {
+  const result = parse(line);
+  if (!result || result.id !== pendingCaptureId) return;
+
+  if (result.status === 'accepted') {
+    $('capture-status').textContent =
+      'satellite 已接受拍照指令，正在拍攝並存檔…';
+    return;
+  }
+
+  pendingCaptureId = null;
+  captureButton.disabled = false;
+  if (result.status === 'no_ack') {
+    $('capture-status').textContent =
+      '未收到 satellite 確認，請檢查 LoRa 連線、接線與模組設定後重試';
+    return;
+  }
+  $('capture-status').textContent = result.saved
+    ? '拍照完成，已存入 satellite SD 卡：' + result.file
+    : 'satellite 拍照失敗或無法存入 SD 卡';
+}
+
+async function requestRemoteCapture() {
+  captureButton.disabled = true;
+  $('capture-status').textContent = '正在傳送拍照指令…';
+  try {
+    const response = await fetch('/capture', { method: 'POST', cache: 'no-store' });
+    if (!response.ok) throw new Error(await response.text());
+    const result = await response.json();
+    pendingCaptureId = result.id;
+    $('capture-status').textContent =
+      '指令 #' + result.id + ' 已送出，等待 satellite 拍照回報…';
+  } catch (e) {
+    captureButton.disabled = false;
+    $('capture-status').textContent = '拍照指令傳送失敗：' + e.message;
+  }
+}
 
 async function update() {
   try {
@@ -103,6 +154,8 @@ async function update() {
             (e.saved ? '照片已存入 SD 卡：' + e.file : '照片未能存入 SD 卡');
         }
       } else if (lineIndex === 4) {
+        updateRemoteCapture(line);
+      } else if (lineIndex === 5) {
         const [sensorAge, gpsAge, imuAge, bytes] = line.split(' ').map(Number);
         $('rx').textContent = bytes + ' bytes';
         $('sensor-age').textContent = age(sensorAge);
@@ -133,6 +186,7 @@ async function update() {
   setTimeout(update, 500);
 }
 update();
+captureButton.addEventListener('click', requestRemoteCapture);
 </script>
 </body>
 </html>
@@ -155,6 +209,16 @@ void process_line(const String &line) {
   if (store_json(sensor_record, line, "{\"pressure\"")) return;
   if (store_json(gps_record, line, "{\"lat\"")) return;
   if (store_json(event_record, line, "{\"event\":\"accel_limit\"")) return;
+  if (line.indexOf("{\"event\":\"remote_capture\"") >= 0) {
+    const String expected_id = "\"id\":" + String(active_capture_request_id);
+    if (active_capture_request_id != 0 && line.indexOf(expected_id) >= 0) {
+      if (line.indexOf("\"saved\":") >= 0) {
+        active_capture_request_id = 0;
+      }
+    }
+    store_json(remote_capture_record, line, "{\"event\":\"remote_capture\"");
+    return;
+  }
   store_json(imu_record, line, "{\"roll\"");
 }
 
@@ -163,7 +227,7 @@ long age_of(const Record &record) {
   return (long)((millis() - record.updated_ms) / 1000);
 }
 
-//  回應格式 (一行一項)：感測、GPS、六軸、IMU 警報、狀態、最近收到的資料
+//  回應格式 (一行一項)：感測、GPS、六軸、IMU 警報、遠端拍照、狀態、最近收到的資料
 void handle_data() {
   String body;
   body.reserve(2048);
@@ -171,6 +235,7 @@ void handle_data() {
   body += gps_record.json + "\n";
   body += imu_record.json + "\n";
   body += event_record.json + "\n";
+  body += remote_capture_record.json + "\n";
   body += String(age_of(sensor_record)) + " " + String(age_of(gps_record)) + " " +
           String(age_of(imu_record)) + " " + String(lora_rx_bytes) + "\n";
   for (int i = 0; i < log_size; i++) {  //  由舊到新
@@ -179,13 +244,37 @@ void handle_data() {
   server.send(200, "text/plain; charset=utf-8", body);
 }
 
+void handle_remote_capture() {
+  const uint32_t request_id = next_capture_request_id++;
+  if (next_capture_request_id == 0) next_capture_request_id = 1;
+  active_capture_request_id = request_id;
+  if (!lora_send_capture_command(request_id)) {
+    active_capture_request_id = 0;
+    server.send(503, "text/plain", "Failed to send capture command over LoRa");
+    return;
+  }
+  next_capture_retry_ms = millis() + capture_retry_interval_ms;
+
+  server.sendHeader("Cache-Control", "no-store");
+  String response;
+  response.reserve(24);
+  response = "{\"id\":";
+  response += String(request_id);
+  response += "}";
+  server.send(202, "application/json", response);
+}
+
 }
 
 void web_task(void *pvParameters) {
+  next_capture_request_id = esp_random();
+  if (next_capture_request_id == 0) next_capture_request_id = 1;
+
   server.on("/", HTTP_GET, []() {
     server.send_P(200, "text/html; charset=utf-8", index_html);
   });
   server.on("/data", HTTP_GET, handle_data);
+  server.on("/capture", HTTP_POST, handle_remote_capture);
   server.begin();
 
   for (;;) {
@@ -193,6 +282,13 @@ void web_task(void *pvParameters) {
     while (xQueueReceive(lora_rx_queue, &data, 0) == pdPASS) {
       process_line(*data);
       delete data;
+    }
+    if (active_capture_request_id != 0 &&
+        static_cast<int32_t>(millis() - next_capture_retry_ms) >= 0) {
+      if (!lora_send_capture_command(active_capture_request_id)) {
+        Serial.println("Failed to retry remote capture command over LoRa.");
+      }
+      next_capture_retry_ms = millis() + capture_retry_interval_ms;
     }
     server.handleClient();
     vTaskDelay(pdMS_TO_TICKS(10));

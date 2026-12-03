@@ -4,6 +4,19 @@
 HardwareSerial& Lora_Serial = Serial1;
 volatile uint32_t lora_rx_bytes = 0;
 
+bool lora_send_capture_command(uint32_t request_id) {
+  if (request_id == 0) return false;
+  String command = "CMD,CAPTURE,";
+  command += String(request_id);
+
+  size_t address_written = Lora_Serial.write(lora_address_high);
+  address_written += Lora_Serial.write(lora_group);
+  address_written += Lora_Serial.write(lora_channel);
+  const size_t payload_written = Lora_Serial.println(command);
+  Lora_Serial.flush();
+  return address_written == 3 && payload_written == command.length() + 2;
+}
+
 bool lora_init() {
   pinMode(lora_m0, OUTPUT);
   pinMode(lora_m1, OUTPUT);
