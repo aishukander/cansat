@@ -59,6 +59,8 @@ void lora_tx_task(void *pvParameters) {
       Lora_Serial.flush();
       Serial.print("Sent over LoRa: ");
       Serial.println(*lora_tx_data);
+      //  沒有接 AUX，依長度等模組把這一包送完，避免和下一包黏在一起
+      vTaskDelay(pdMS_TO_TICKS(300 + lora_tx_data->length() * 8));
       delete lora_tx_data;
       lora_tx_data = nullptr;
     }
