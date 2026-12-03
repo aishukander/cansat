@@ -43,6 +43,16 @@ struct GPSData {
   bool satellites_used_valid;
 };
 
+struct IMUData {
+  bool valid;
+  float roll;
+  float pitch;
+  float yaw;
+  float acceleration_x;
+  float acceleration_y;
+  float acceleration_z;
+};
+
 extern QueueHandle_t sensor_queue;
 extern QueueHandle_t light_queue;
 extern QueueHandle_t lora_tx_queue;
@@ -54,6 +64,10 @@ void gps_init();
 GPSData gps_get_data();
 String gps_lora_json();
 String local_readings_json();
+bool imu_init();
+bool imu_i2c_bus_ready();
+IMUData imu_get_data();
+String imu_lora_json();
 void showSettings();
 
 void BME_read(uint8_t reg, uint8_t *buf, uint8_t len);
@@ -64,7 +78,7 @@ float adjust_hpa(int32_t adc_P);
 float adjust_temp(int32_t adc_T);
 float adjust_humi(int32_t adc_H);
 
-bool cam_init();
+bool cam_init(bool use_existing_i2c_bus);
 int cam_capture(uint8_t **jpg_buf);
 void cam_release(uint8_t *jpg_buf);
 bool sd_init();
@@ -74,6 +88,7 @@ void sensor_task(void *pvParameters);
 void web_task(void *pvParameters);
 void light_task(void *pvParameters);
 void gps_task(void *pvParameters);
+void imu_task(void *pvParameters);
 void lora_return_task(void *pvParameters);
 void lora_tx_task(void *pvParameters);
 void lora_rx_task(void *pvParameters);

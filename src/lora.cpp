@@ -23,6 +23,17 @@ void lora_return_task(void *pvParameters) {
         delete gps_tx_data;
       }
     }
+
+    const String imu_data = imu_lora_json();
+    if (imu_data.length() > 0) {
+      String* imu_tx_data = new String(imu_data);
+      if (imu_tx_data == nullptr) {
+        Serial.println("Failed to allocate IMU LoRa TX data.");
+      } else if (xQueueSend(lora_tx_queue, &imu_tx_data, portMAX_DELAY) != pdPASS) {
+        Serial.println("Failed to send IMU data to lora_tx_queue.");
+        delete imu_tx_data;
+      }
+    }
     vTaskDelay(pdMS_TO_TICKS(2000));
   }
 }

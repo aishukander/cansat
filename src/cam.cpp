@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <SD.h>
 #include <SPI.h>
+#include <Wire.h>
 #include "Module.h"
 #include "esp_camera.h"
 
@@ -28,7 +29,7 @@ int sd_file_index = 1;
 #define HREF_GPIO_NUM  42
 #define PCLK_GPIO_NUM   5
 
-bool cam_init() {
+bool cam_init(bool use_existing_i2c_bus) {
   camera_config_t config = {};
   config.ledc_channel = LEDC_CHANNEL_0;
   config.ledc_timer   = LEDC_TIMER_0;
@@ -44,8 +45,9 @@ bool cam_init() {
   config.pin_pclk     = PCLK_GPIO_NUM;
   config.pin_vsync    = VSYNC_GPIO_NUM;
   config.pin_href     = HREF_GPIO_NUM;
-  config.pin_sccb_sda = SIOD_GPIO_NUM;
-  config.pin_sccb_scl = SIOC_GPIO_NUM;
+  config.pin_sccb_sda = use_existing_i2c_bus ? -1 : SIOD_GPIO_NUM;
+  config.pin_sccb_scl = use_existing_i2c_bus ? -1 : SIOC_GPIO_NUM;
+  if (use_existing_i2c_bus) config.sccb_i2c_port = Wire1.getBusNum();
   config.pin_pwdn     = PWDN_GPIO_NUM;
   config.pin_reset    = RESET_GPIO_NUM;
   config.xclk_freq_hz = 20000000;

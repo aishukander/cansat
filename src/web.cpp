@@ -55,6 +55,25 @@ String local_web_readings_json() {
   json += ",\"satellites_used\":";
   if (gps.satellites_used_valid) json += String(gps.satellites_used);
   else json += "null";
+  const IMUData imu = imu_get_data();
+  json += ",\"roll\":";
+  if (imu.valid) json += String(imu.roll, 1);
+  else json += "null";
+  json += ",\"pitch\":";
+  if (imu.valid) json += String(imu.pitch, 1);
+  else json += "null";
+  json += ",\"yaw\":";
+  if (imu.valid) json += String(imu.yaw, 1);
+  else json += "null";
+  json += ",\"ax\":";
+  if (imu.valid) json += String(imu.acceleration_x, 2);
+  else json += "null";
+  json += ",\"ay\":";
+  if (imu.valid) json += String(imu.acceleration_y, 2);
+  else json += "null";
+  json += ",\"az\":";
+  if (imu.valid) json += String(imu.acceleration_z, 2);
+  else json += "null";
   json += "}";
   return json;
 }
@@ -99,6 +118,16 @@ const char index_html[] PROGMEM = R"rawliteral(
       <article class="card"><div class="label">高度</div><div class="gps-value"><span id="altitude">--</span> m</div></article>
       <article class="card"><div class="label">定位衛星／收到衛星</div><div class="gps-value"><span id="satellites-summary">--/--</span></div></article>
     </section>
+    <h2>六軸感測器</h2>
+    <p class="status">Yaw 為相對角度；加速度已扣除重力，速度與位移未積分。</p>
+    <section class="grid">
+      <article class="card"><div class="label">Roll</div><div class="gps-value"><span id="imu-roll">--</span>°</div></article>
+      <article class="card"><div class="label">Pitch</div><div class="gps-value"><span id="imu-pitch">--</span>°</div></article>
+      <article class="card"><div class="label">Yaw（相對）</div><div class="gps-value"><span id="imu-yaw">--</span>°</div></article>
+      <article class="card"><div class="label">加速度 X</div><div class="gps-value"><span id="imu-ax">--</span> m/s²</div></article>
+      <article class="card"><div class="label">加速度 Y</div><div class="gps-value"><span id="imu-ay">--</span> m/s²</div></article>
+      <article class="card"><div class="label">加速度 Z</div><div class="gps-value"><span id="imu-az">--</span> m/s²</div></article>
+    </section>
     <section class="camera">
       <h2>相機預覽</h2>
       <p id="camera-status" class="status">每 10 秒更新預覽</p>
@@ -129,6 +158,12 @@ const char index_html[] PROGMEM = R"rawliteral(
         const satellitesInView = data.satellites_in_view ?? '--';
         document.getElementById('satellites-summary').textContent =
           satellitesUsed + '/' + satellitesInView;
+        show('imu-roll', data.roll, 1);
+        show('imu-pitch', data.pitch, 1);
+        show('imu-yaw', data.yaw, 1);
+        show('imu-ax', data.ax, 2);
+        show('imu-ay', data.ay, 2);
+        show('imu-az', data.az, 2);
         status.textContent = '每 2 秒更新 · 最後更新：' + new Date().toLocaleTimeString();
       } catch (error) {
         status.textContent = '讀取資料失敗，將自動重試。';

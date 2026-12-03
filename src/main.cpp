@@ -26,7 +26,9 @@ void setup() {
     return;
   }
 
-  if (!cam_init()) {
+  const bool imu_ready = imu_init();
+
+  if (!cam_init(imu_i2c_bus_ready())) {
     Serial.println("Camera init failed, restarting...");
     vTaskDelay(pdMS_TO_TICKS(1000));
     ESP.restart();
@@ -69,6 +71,12 @@ void setup() {
   xTaskCreate(light_task, "Light", 2048, NULL, 1, NULL);
   if (xTaskCreate(gps_task, "GPS", 3072, NULL, 1, NULL) != pdPASS) {
     Serial.println("GPS task creation failed, restarting...");
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    ESP.restart();
+    return;
+  }
+  if (imu_ready && xTaskCreate(imu_task, "IMU", 3072, NULL, 1, NULL) != pdPASS) {
+    Serial.println("IMU task creation failed, restarting...");
     vTaskDelay(pdMS_TO_TICKS(1000));
     ESP.restart();
     return;
