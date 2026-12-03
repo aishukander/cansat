@@ -84,6 +84,18 @@ const parse = s => { try { return JSON.parse(s); } catch (e) { return null; } };
 const age = s => s < 0 ? '' : s + ' 秒前';
 const captureButton = $('capture-button');
 let pendingCaptureId = null;
+let activeCaptureAttempt = 0;
+let captureTimeoutId = null;
+
+function finishCaptureAttempt() {
+  activeCaptureAttempt = 0;
+  if (captureTimeoutId !== null) {
+    clearTimeout(captureTimeoutId);
+    captureTimeoutId = null;
+  }
+  pendingCaptureId = null;
+  captureButton.disabled = false;
+}
 
 function updateRemoteCapture(line) {
   const result = parse(line);
@@ -95,8 +107,7 @@ function updateRemoteCapture(line) {
     return;
   }
 
-  pendingCaptureId = null;
-  captureButton.disabled = false;
+  finishCaptureAttempt();
   if (result.status === 'no_ack') {
     $('capture-status').textContent =
       '未收到 satellite 確認，請檢查 LoRa 連線、接線與模組設定後重試';
@@ -108,17 +119,37 @@ function updateRemoteCapture(line) {
 }
 
 async function requestRemoteCapture() {
+  if (captureButton.disabled) return;
+  const attempt = ++activeCaptureAttempt;
   captureButton.disabled = true;
   $('capture-status').textContent = '正在傳送拍照指令…';
   try {
-    const response = await fetch('/capture', { method: 'POST', cache: 'no-store' });
+    const response = await fetch('/capture', {
+      method: 'POST',
+      cache: 'no-store'
+    });
     if (!response.ok) throw new Error(await response.text());
     const result = await response.json();
+    if (activeCaptureAttempt !== attempt) return;
+    if (!Number.isSafeInteger(result.timeout_ms) || result.timeout_ms <= 0) {
+      throw new Error('無效的拍照逾時設定');
+    }
     pendingCaptureId = result.id;
     $('capture-status').textContent =
       '指令 #' + result.id + ' 已送出，等待 satellite 拍照回報…';
+    captureTimeoutId = setTimeout(() => {
+      if (activeCaptureAttempt !== attempt) return;
+      activeCaptureAttempt = 0;
+      pendingCaptureId = null;
+      captureTimeoutId = null;
+      captureButton.disabled = false;
+      $('capture-status').textContent =
+        '拍照逾時：' + Math.ceil(result.timeout_ms / 1000) +
+        ' 秒內未收到完成回報，請確認 satellite 與 LoRa 連線後重試';
+    }, result.timeout_ms);
   } catch (e) {
-    captureButton.disabled = false;
+    if (activeCaptureAttempt !== attempt) return;
+    finishCaptureAttempt();
     $('capture-status').textContent = '拍照指令傳送失敗：' + e.message;
   }
 }
@@ -260,6 +291,8 @@ void handle_remote_capture() {
   response.reserve(24);
   response = "{\"id\":";
   response += String(request_id);
+  response += ",\"timeout_ms\":";
+  response += String(remote_capture_timeout_ms);
   response += "}";
   server.send(202, "application/json", response);
 }

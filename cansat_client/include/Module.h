@@ -16,6 +16,7 @@ constexpr uint8_t lora_group = 0x01;
 constexpr uint8_t lora_channel = 0x01;
 
 constexpr uint32_t wifi_connect_timeout_ms = 20000;
+constexpr uint32_t remote_capture_timeout_ms = 30000;
 const uint8_t web_port = 80;
 
 extern QueueHandle_t lora_rx_queue;
