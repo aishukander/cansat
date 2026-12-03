@@ -3,6 +3,32 @@
 #include <WiFi.h>
 #include "Module.h"
 
+String local_readings_json() {
+  SensorData sensors{};
+  uint16_t light = 0;
+  const bool hasSensors = sensor_queue != nullptr &&
+      xQueuePeek(sensor_queue, &sensors, 0) == pdPASS;
+  const bool hasLight = light_queue != nullptr &&
+      xQueuePeek(light_queue, &light, 0) == pdPASS;
+
+  String json;
+  json.reserve(96);
+  json = "{\"pressure\":";
+  if (hasSensors) json += String(sensors.hpa, 2);
+  else json += "null";
+  json += ",\"temperature\":";
+  if (hasSensors) json += String(sensors.temp, 2);
+  else json += "null";
+  json += ",\"humidity\":";
+  if (hasSensors) json += String(sensors.humi, 2);
+  else json += "null";
+  json += ",\"light\":";
+  if (hasLight) json += String(light);
+  else json += "null";
+  json += "}";
+  return json;
+}
+
 namespace {
 
 WebServer server(web_port);
@@ -123,28 +149,7 @@ const char index_html[] PROGMEM = R"rawliteral(
 )rawliteral";
 
 void handleReadings() {
-  SensorData sensors{};
-  uint16_t light = 0;
-  const bool hasSensors = sensor_queue != nullptr &&
-      xQueuePeek(sensor_queue, &sensors, 0) == pdPASS;
-  const bool hasLight = light_queue != nullptr &&
-      xQueuePeek(light_queue, &light, 0) == pdPASS;
-
-  String json;
-  json.reserve(96);
-  json = "{\"pressure\":";
-  if (hasSensors) json += String(sensors.hpa, 2);
-  else json += "null";
-  json += ",\"temperature\":";
-  if (hasSensors) json += String(sensors.temp, 2);
-  else json += "null";
-  json += ",\"humidity\":";
-  if (hasSensors) json += String(sensors.humi, 2);
-  else json += "null";
-  json += ",\"light\":";
-  if (hasLight) json += String(light);
-  else json += "null";
-  json += "}";
+  const String json = local_readings_json();
   server.send(200, "application/json", json);
 }
 

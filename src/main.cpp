@@ -4,6 +4,8 @@
 
 QueueHandle_t sensor_queue = nullptr;
 QueueHandle_t light_queue = nullptr;
+QueueHandle_t lora_tx_queue = nullptr;
+QueueHandle_t lora_rx_queue = nullptr;
 
 void setup() {
   Serial.begin(115200);
@@ -51,9 +53,21 @@ void setup() {
     return;
   }
 
+  lora_tx_queue = xQueueCreate(5, sizeof(String *));
+  lora_rx_queue = xQueueCreate(5, sizeof(String *));
+  if (lora_tx_queue == nullptr || lora_rx_queue == nullptr || !lora_init()) {
+    Serial.println("LoRa initialization failed, restarting...");
+    vTaskDelay(1000 / portTICK_PERIOD_MS);
+    ESP.restart();
+    return;
+  }
+
   xTaskCreate(sensor_task, "Sensors", 2048, NULL, 1, NULL);
   xTaskCreate(web_task, "Web_Server", 8192, NULL, 1, NULL);
   xTaskCreate(light_task, "Light", 2048, NULL, 1, NULL);
+  xTaskCreate(lora_return_task, "LoRa_Return", 2048, NULL, 1, NULL);
+  xTaskCreate(lora_tx_task, "LoRa_TX", 2048, NULL, 1, NULL);
+  // xTaskCreate(lora_rx_task, "LoRa_RX", 2048, NULL, 1, NULL);
 
   for(uint8_t i = 0; i < 4; ++i) {
     digitalWrite(board_led, HIGH);
