@@ -260,6 +260,7 @@ const char index_html[] PROGMEM = R"rawliteral(
     .value { margin-top: .5rem; font-size: 2rem; font-weight: 650; }
     .gps-value { margin-top: .5rem; font-size: 1.25rem; font-weight: 600; }
     .status { color: #475569; }
+    #map-frame { display: block; width: 100%; height: 400px; margin-top: 1rem; border: 0; border-radius: 12px; background: #1e293b; }
     .alert { padding: .75rem 1rem; border-radius: 8px; background: #fef3c7; color: #92400e; }
     .camera { margin-top: 2rem; }
     .camera img { display: block; width: 100%; max-width: 640px; min-height: 180px; margin-top: 1rem; object-fit: contain; background: #1e293b; border-radius: 12px; }
@@ -284,6 +285,8 @@ const char index_html[] PROGMEM = R"rawliteral(
       <article class="card"><div class="label">高度</div><div class="gps-value"><span id="altitude">--</span> m</div></article>
       <article class="card"><div class="label">定位衛星／收到衛星</div><div class="gps-value"><span id="satellites-summary">--/--</span></div></article>
     </section>
+    <p id="map-status" class="status">等待 GPS 定位後顯示地圖…</p>
+    <iframe id="map-frame" title="Google 地圖：目前位置" loading="lazy"></iframe>
     <h2>六軸感測器</h2>
     <p class="status">Yaw 為相對角度；加速度已扣除重力，速度與位移未積分。</p>
     <section class="grid">
@@ -335,6 +338,27 @@ const char index_html[] PROGMEM = R"rawliteral(
       show('humidity', data.humidity, 1);
       show('light', data.light, 0);
     });
+    const mapFrame = document.getElementById('map-frame');
+    const mapStatus = document.getElementById('map-status');
+    let lastLat = null;
+    let lastLon = null;
+
+    function updateMap(lat, lon) {
+      if (lat === null || lon === null) {
+        mapStatus.textContent = lastLat === null ?
+          '等待 GPS 定位後顯示地圖…' : 'GPS 訊號中斷，地圖停留在上次的位置。';
+        return;
+      }
+      mapStatus.textContent = '地圖顯示目前位置（移動約 10 公尺以上才更新）';
+      // 移動超過 0.0001 度才重新載入，避免定位飄移使地圖一直閃爍
+      if (lastLat === null ||
+          Math.abs(lat - lastLat) > 0.0001 || Math.abs(lon - lastLon) > 0.0001) {
+        mapFrame.src = `https://maps.google.com/maps?q=${lat},${lon}&z=16&output=embed`;
+        lastLat = lat;
+        lastLon = lon;
+      }
+    }
+
     onReading('gps', data => {
       show('latitude', data.latitude, 6);
       show('longitude', data.longitude, 6);
@@ -343,6 +367,7 @@ const char index_html[] PROGMEM = R"rawliteral(
       const satellitesInView = data.satellites_in_view ?? '--';
       document.getElementById('satellites-summary').textContent =
         satellitesUsed + '/' + satellitesInView;
+      updateMap(data.latitude, data.longitude);
     });
     onReading('imu', data => {
       show('imu-roll', data.roll, 1);

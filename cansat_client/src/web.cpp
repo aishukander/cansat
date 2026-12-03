@@ -39,6 +39,7 @@ main{max-width:640px;margin:auto}
 .value{font-size:1.4rem;font-weight:600;margin-top:4px;overflow-wrap:anywhere}
 button{padding:10px 14px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-size:1rem}
 button:disabled{opacity:.6}
+#map-frame{display:block;width:100%;height:400px;border:0;border-radius:10px;background:#1e293b}
 </style>
 </head>
 <body>
@@ -60,6 +61,8 @@ button:disabled{opacity:.6}
 <div class="card">高度 (m)<div class="value" id="alt">--</div></div>
 <div class="card">定位衛星／收到衛星<div class="value" id="sats">--/--</div></div>
 </div>
+<p id="map-status">等待 GPS 定位後顯示地圖…</p>
+<iframe id="map-frame" title="Google 地圖：satellite 位置" loading="lazy"></iframe>
 <h2>六軸感測器 <small id="imu-age"></small></h2>
 <div class="grid">
 <div class="card">Roll (°)<div class="value" id="roll">--</div></div>
@@ -154,6 +157,25 @@ async function requestRemoteCapture() {
   }
 }
 
+let lastLat = null;
+let lastLon = null;
+
+function updateMap(lat, lon) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) {
+    $('map-status').textContent = lastLat === null
+      ? '等待 GPS 定位後顯示地圖…' : 'satellite 目前沒有定位，地圖停留在上次的位置';
+    return;
+  }
+  $('map-status').textContent = '地圖顯示最後收到的 satellite 位置';
+  // 移動超過 0.0001 度（約 10 公尺）才重新載入地圖
+  if (lastLat === null ||
+      Math.abs(lat - lastLat) > 0.0001 || Math.abs(lon - lastLon) > 0.0001) {
+    $('map-frame').src = `https://maps.google.com/maps?q=${lat},${lon}&z=16&output=embed`;
+    lastLat = lat;
+    lastLon = lon;
+  }
+}
+
 async function update() {
   try {
     const r = await fetch('/data', { cache: 'no-store' });
@@ -173,6 +195,7 @@ async function update() {
         if (g) {
           for (const k of ['lat', 'lon', 'alt']) put(k, g[k]);
           $('sats').textContent = (g.satellites_used ?? '--') + '/' + (g.satellites_in_view ?? '--');
+          updateMap(g.lat, g.lon);
         }
       } else if (lineIndex === 2) {
         const m = parse(line);
