@@ -7,6 +7,6 @@ void light_task(void *pvParameters) {
     if (xQueueOverwrite(light_queue, &lightValue) != pdPASS) {
       Serial.println("Light queue update failed.");
     }
-    vTaskDelay(1000 / portTICK_PERIOD_MS);
+    vTaskDelay(pdMS_TO_TICKS(1000));
   }
 }

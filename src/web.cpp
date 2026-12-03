@@ -33,6 +33,32 @@ namespace {
 
 WebServer server(web_port);
 
+String local_web_readings_json() {
+  String json = local_readings_json();
+  json.remove(json.length() - 1);
+
+  const GPSData gps = gps_get_data();
+  json += ",\"gps_valid\":";
+  json += gps.valid ? "true" : "false";
+  json += ",\"latitude\":";
+  if (gps.valid) json += String(gps.latitude, 6);
+  else json += "null";
+  json += ",\"longitude\":";
+  if (gps.valid) json += String(gps.longitude, 6);
+  else json += "null";
+  json += ",\"altitude\":";
+  if (gps.valid) json += String(gps.altitude, 1);
+  else json += "null";
+  json += ",\"satellites_in_view\":";
+  if (gps.satellites_in_view_valid) json += String(gps.satellites_in_view);
+  else json += "null";
+  json += ",\"satellites_used\":";
+  if (gps.satellites_used_valid) json += String(gps.satellites_used);
+  else json += "null";
+  json += "}";
+  return json;
+}
+
 const char index_html[] PROGMEM = R"rawliteral(
 <!doctype html>
 <html lang="zh-Hant">
@@ -48,6 +74,7 @@ const char index_html[] PROGMEM = R"rawliteral(
     .card { padding: 1.25rem; border-radius: 12px; background: white; box-shadow: 0 2px 8px #0f172a14; }
     .label { color: #475569; }
     .value { margin-top: .5rem; font-size: 2rem; font-weight: 650; }
+    .gps-value { margin-top: .5rem; font-size: 1.25rem; font-weight: 600; }
     .status { color: #475569; }
     .camera { margin-top: 2rem; }
     .camera img { display: block; width: 100%; max-width: 640px; min-height: 180px; margin-top: 1rem; object-fit: contain; background: #1e293b; border-radius: 12px; }
@@ -64,6 +91,13 @@ const char index_html[] PROGMEM = R"rawliteral(
       <article class="card"><div class="label">溫度</div><div class="value"><span id="temperature">--</span> <small>°C</small></div></article>
       <article class="card"><div class="label">濕度</div><div class="value"><span id="humidity">--</span> <small>%</small></div></article>
       <article class="card"><div class="label">亮度</div><div class="value"><span id="light">--</span> <small>ADC</small></div></article>
+    </section>
+    <h2>GPS 位置</h2>
+    <section class="grid">
+      <article class="card"><div class="label">緯度</div><div class="gps-value"><span id="latitude">--</span>°</div></article>
+      <article class="card"><div class="label">經度</div><div class="gps-value"><span id="longitude">--</span>°</div></article>
+      <article class="card"><div class="label">高度</div><div class="gps-value"><span id="altitude">--</span> m</div></article>
+      <article class="card"><div class="label">定位衛星／收到衛星</div><div class="gps-value"><span id="satellites-summary">--/--</span></div></article>
     </section>
     <section class="camera">
       <h2>相機預覽</h2>
@@ -88,6 +122,13 @@ const char index_html[] PROGMEM = R"rawliteral(
         show('temperature', data.temperature, 1);
         show('humidity', data.humidity, 1);
         show('light', data.light, 0);
+        show('latitude', data.latitude, 6);
+        show('longitude', data.longitude, 6);
+        show('altitude', data.altitude, 1);
+        const satellitesUsed = data.satellites_used ?? '--';
+        const satellitesInView = data.satellites_in_view ?? '--';
+        document.getElementById('satellites-summary').textContent =
+          satellitesUsed + '/' + satellitesInView;
         status.textContent = '每 2 秒更新 · 最後更新：' + new Date().toLocaleTimeString();
       } catch (error) {
         status.textContent = '讀取資料失敗，將自動重試。';
@@ -149,7 +190,7 @@ const char index_html[] PROGMEM = R"rawliteral(
 )rawliteral";
 
 void handleReadings() {
-  const String json = local_readings_json();
+  const String json = local_web_readings_json();
   server.send(200, "application/json", json);
 }
 

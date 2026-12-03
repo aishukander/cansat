@@ -37,7 +37,7 @@ void sensor_task(void *pvParameters) {
     if (xQueueOverwrite(sensor_queue, &reading) != pdPASS) {
       Serial.println("Sensor queue update failed.");
     }
-    vTaskDelay(1000 / portTICK_PERIOD_MS);
+    vTaskDelay(pdMS_TO_TICKS(1000));
   }
 }
 

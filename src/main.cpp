@@ -14,21 +14,21 @@ void setup() {
 
   if (!wifi_init()) {
     Serial.println("wifi connect failed, restarting...");
-    vTaskDelay(1000 / portTICK_PERIOD_MS);
+    vTaskDelay(pdMS_TO_TICKS(1000));
     ESP.restart();
     return;
   }
 
   if (!BME_init()) {
     Serial.println("BME init failed, restarting...");
-    vTaskDelay(1000 / portTICK_PERIOD_MS);
+    vTaskDelay(pdMS_TO_TICKS(1000));
     ESP.restart();
     return;
   }
 
   if (!cam_init()) {
     Serial.println("Camera init failed, restarting...");
-    vTaskDelay(1000 / portTICK_PERIOD_MS);
+    vTaskDelay(pdMS_TO_TICKS(1000));
     ESP.restart();
     return;
   }
@@ -40,7 +40,7 @@ void setup() {
   sensor_queue = xQueueCreate(1, sizeof(SensorData));
   if (sensor_queue == nullptr) {
     Serial.println("Sensor queue creation failed, restarting...");
-    vTaskDelay(1000 / portTICK_PERIOD_MS);
+    vTaskDelay(pdMS_TO_TICKS(1000));
     ESP.restart();
     return;
   }
@@ -48,7 +48,7 @@ void setup() {
   light_queue = xQueueCreate(1, sizeof(uint16_t));
   if (light_queue == nullptr) {
     Serial.println("Light queue creation failed, restarting...");
-    vTaskDelay(1000 / portTICK_PERIOD_MS);
+    vTaskDelay(pdMS_TO_TICKS(1000));
     ESP.restart();
     return;
   }
@@ -57,14 +57,22 @@ void setup() {
   lora_rx_queue = xQueueCreate(5, sizeof(String *));
   if (lora_tx_queue == nullptr || lora_rx_queue == nullptr || !lora_init()) {
     Serial.println("LoRa initialization failed, restarting...");
-    vTaskDelay(1000 / portTICK_PERIOD_MS);
+    vTaskDelay(pdMS_TO_TICKS(1000));
     ESP.restart();
     return;
   }
 
+  gps_init();
+
   xTaskCreate(sensor_task, "Sensors", 2048, NULL, 1, NULL);
   xTaskCreate(web_task, "Web_Server", 8192, NULL, 1, NULL);
   xTaskCreate(light_task, "Light", 2048, NULL, 1, NULL);
+  if (xTaskCreate(gps_task, "GPS", 3072, NULL, 1, NULL) != pdPASS) {
+    Serial.println("GPS task creation failed, restarting...");
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    ESP.restart();
+    return;
+  }
   xTaskCreate(lora_return_task, "LoRa_Return", 2048, NULL, 1, NULL);
   xTaskCreate(lora_tx_task, "LoRa_TX", 2048, NULL, 1, NULL);
   // xTaskCreate(lora_rx_task, "LoRa_RX", 2048, NULL, 1, NULL);

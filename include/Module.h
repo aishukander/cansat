@@ -12,6 +12,9 @@ const uint8_t light_sensor = A4;
 const uint8_t board_led = D13;
 const uint8_t lora_rx = RX;
 const uint8_t lora_tx = TX;
+// GPS module TX connects to gps_rx; GPS module RX connects to gps_tx.
+const uint8_t gps_rx = D3;
+const uint8_t gps_tx = D14;
 const uint8_t lora_m0 = D10;
 const uint8_t lora_m1 = D11;
 constexpr uint8_t lora_address_high = 0x00;
@@ -29,6 +32,17 @@ struct SensorData {
   float humi;
 };
 
+struct GPSData {
+  bool valid;
+  double latitude;
+  double longitude;
+  double altitude;
+  uint8_t satellites_in_view;
+  uint8_t satellites_used;
+  bool satellites_in_view_valid;
+  bool satellites_used_valid;
+};
+
 extern QueueHandle_t sensor_queue;
 extern QueueHandle_t light_queue;
 extern QueueHandle_t lora_tx_queue;
@@ -36,6 +50,9 @@ extern QueueHandle_t lora_rx_queue;
 
 bool wifi_init();
 bool lora_init();
+void gps_init();
+GPSData gps_get_data();
+String gps_lora_json();
 String local_readings_json();
 void showSettings();
 
@@ -56,6 +73,7 @@ bool sd_save_buffer(const uint8_t *buf, size_t len, String &file_name);
 void sensor_task(void *pvParameters);
 void web_task(void *pvParameters);
 void light_task(void *pvParameters);
+void gps_task(void *pvParameters);
 void lora_return_task(void *pvParameters);
 void lora_tx_task(void *pvParameters);
 void lora_rx_task(void *pvParameters);
