@@ -13,7 +13,9 @@ constexpr float gyro_lsb_per_dps = 131.0f;
 constexpr float degrees_per_radian = 57.2957795f;
 
 portMUX_TYPE imu_mux = portMUX_INITIALIZER_UNLOCKED;
+portMUX_TYPE imu_event_mux = portMUX_INITIALIZER_UNLOCKED;
 IMUData imu_data{};
+IMUEvent imu_event{};
 bool imu_i2c_initialized = false;
 float gyro_bias_x = 0.0f;
 float gyro_bias_y = 0.0f;
@@ -149,6 +151,49 @@ IMUData imu_get_data() {
   return current;
 }
 
+IMUEvent imu_get_event() {
+  IMUEvent current;
+  portENTER_CRITICAL(&imu_event_mux);
+  current = imu_event;
+  portEXIT_CRITICAL(&imu_event_mux);
+  return current;
+}
+
+void imu_record_event(uint32_t event_id, float acceleration) {
+  portENTER_CRITICAL(&imu_event_mux);
+  imu_event = IMUEvent{event_id, acceleration, false, false, {0}};
+  portEXIT_CRITICAL(&imu_event_mux);
+}
+
+void imu_complete_event_capture(uint32_t event_id, bool saved,
+                                const char *file_name) {
+  portENTER_CRITICAL(&imu_event_mux);
+  if (imu_event.id == event_id) {
+    imu_event.capture_complete = true;
+    imu_event.saved = saved;
+    if (saved && file_name != nullptr) {
+      snprintf(imu_event.file_name, sizeof(imu_event.file_name), "%s", file_name);
+    }
+  }
+  portEXIT_CRITICAL(&imu_event_mux);
+}
+
+String imu_event_lora_json(uint32_t event_id, float acceleration, bool saved,
+                           const char *file_name) {
+  String json;
+  json.reserve(128);
+  json = "{\"event\":\"accel_limit\",\"id\":";
+  json += String(event_id);
+  json += ",\"acceleration\":";
+  json += String(acceleration, 2);
+  json += ",\"saved\":";
+  json += saved ? "true" : "false";
+  json += ",\"file\":\"";
+  if (saved && file_name != nullptr) json += file_name;
+  json += "\"}";
+  return json;
+}
+
 String imu_lora_json() {
   const IMUData current = imu_get_data();
   if (!current.valid) return "";
@@ -181,6 +226,9 @@ void imu_task(void *pvParameters) {
   uint32_t last_update_us = micros();
   bool orientation_initialized = false;
   bool read_error_reported = false;
+  bool over_limit_timer_started = false;
+  uint32_t last_capture_ms = 0;
+  uint32_t event_id = 0;
 
   for (;;) {
     if (read_sample(raw)) {
@@ -238,6 +286,33 @@ void imu_task(void *pvParameters) {
         acceleration_z - gravity_z
       };
       store_imu_data(updated);
+
+      const float acceleration_magnitude =
+          sqrtf(updated.acceleration_x * updated.acceleration_x +
+                updated.acceleration_y * updated.acceleration_y +
+                updated.acceleration_z * updated.acceleration_z);
+      const uint32_t now_ms = millis();
+      if (acceleration_magnitude > imu_acceleration_limit_m_s2) {
+        if (!over_limit_timer_started) {
+          over_limit_timer_started = true;
+          last_capture_ms = now_ms;
+        } else if (static_cast<uint32_t>(now_ms - last_capture_ms) >=
+                   imu_capture_interval_ms) {
+          last_capture_ms = now_ms;
+          ++event_id;
+          imu_record_event(event_id, acceleration_magnitude);
+          const IMUCaptureRequest request{event_id, acceleration_magnitude};
+          if (imu_capture_queue == nullptr ||
+              xQueueSend(imu_capture_queue, &request, 0) != pdPASS) {
+            Serial.println("IMU event capture queue full; image was not queued.");
+            imu_complete_event_capture(event_id, false, nullptr);
+            lora_queue_imu_event(
+                imu_event_lora_json(event_id, acceleration_magnitude, false, nullptr));
+          }
+        }
+      } else {
+        over_limit_timer_started = false;
+      }
     } else if (!read_error_reported) {
       Serial.println("MPU6050 sample read failed.");
       read_error_reported = true;

@@ -15,7 +15,7 @@ struct Record {
   String json;
   uint32_t updated_ms = 0;
 };
-Record sensor_record, gps_record, imu_record;
+Record sensor_record, gps_record, imu_record, event_record;
 
 char pixels[img_w * img_h + 1];  //  '0' 黑、'1' 白、'x' 尚未收到
 int image_id = -1;
@@ -69,6 +69,8 @@ canvas{width:100%;image-rendering:pixelated;border-radius:8px;background:#94a3b8
 <div class="card">加速度 Y (m/s²)<div class="value" id="ay">--</div></div>
 <div class="card">加速度 Z (m/s²)<div class="value" id="az">--</div></div>
 </div>
+<h2>IMU 警報</h2>
+<p class="card" id="imu-event" role="status" aria-live="polite">尚未收到加速度超限事件</p>
 <h2>圖片</h2>
 <p id="image-info">尚未收到圖片</p>
 <canvas id="image" width="80" height="60"></canvas>
@@ -85,12 +87,18 @@ async function update() {
   try {
     const r = await fetch('/data', { cache: 'no-store' });
     if (!r.ok) throw new Error();
-    const [sensor, gps, imu, meta, px, ...log] = (await r.text()).split('\n');
+    const [sensor, gps, imu, event, meta, px, ...log] = (await r.text()).split('\n');
     const [id, rows, sensorAge, gpsAge, imuAge, bytes] = meta.split(' ').map(Number);
     $('rx').textContent = bytes + ' bytes';
     $('log').textContent = log.filter(Boolean).join('\n') || '--';
     const m = parse(imu);
     if (m) for (const k of ['roll', 'pitch', 'yaw', 'ax', 'ay', 'az']) put(k, m[k]);
+    const e = parse(event);
+    if (e) {
+      $('imu-event').textContent = '加速度超限事件 #' + e.id + '（' +
+        Number(e.acceleration).toFixed(2) + ' m/s²）— ' +
+        (e.saved ? '照片已存入 SD 卡：' + e.file : '照片未能存入 SD 卡');
+    }
     $('imu-age').textContent = age(imuAge);
     const s = parse(sensor);
     if (s) for (const k of ['pressure', 'temperature', 'humidity', 'light']) put(k, s[k]);
@@ -179,6 +187,7 @@ void process_line(const String &line) {
   }
   if (store_json(sensor_record, line, "{\"pressure\"")) return;
   if (store_json(gps_record, line, "{\"lat\"")) return;
+  if (store_json(event_record, line, "{\"event\":\"accel_limit\"")) return;
   store_json(imu_record, line, "{\"roll\"");
 }
 
@@ -187,13 +196,14 @@ long age_of(const Record &record) {
   return (long)((millis() - record.updated_ms) / 1000);
 }
 
-//  回應格式 (一行一項)：感測、GPS、六軸、狀態、影像、最近收到的資料
+//  回應格式 (一行一項)：感測、GPS、六軸、IMU 警報、狀態、影像、最近收到的資料
 void handle_data() {
   String body;
   body.reserve(8192);
   body += sensor_record.json + "\n";
   body += gps_record.json + "\n";
   body += imu_record.json + "\n";
+  body += event_record.json + "\n";
   body += String(image_id) + " " + String(rows_received) + " " +
           String(age_of(sensor_record)) + " " + String(age_of(gps_record)) + " " +
           String(age_of(imu_record)) + " " + String(lora_rx_bytes) + "\n";

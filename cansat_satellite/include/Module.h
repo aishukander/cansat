@@ -22,6 +22,8 @@ constexpr uint8_t lora_group = 0x01;
 constexpr uint8_t lora_channel = 0x01;
 
 constexpr uint32_t wifi_connect_timeout_ms = 20000;
+constexpr float imu_acceleration_limit_m_s2 = 4.0f;
+constexpr uint32_t imu_capture_interval_ms = 10000;
 
 const uint8_t web_port = 80;
 const int last_sd_file_index = 9999;
@@ -53,10 +55,24 @@ struct IMUData {
   float acceleration_z;
 };
 
+struct IMUCaptureRequest {
+  uint32_t event_id;
+  float acceleration;
+};
+
+struct IMUEvent {
+  uint32_t id;
+  float acceleration;
+  bool capture_complete;
+  bool saved;
+  char file_name[24];
+};
+
 extern QueueHandle_t sensor_queue;
 extern QueueHandle_t light_queue;
 extern QueueHandle_t lora_tx_queue;
 extern QueueHandle_t lora_rx_queue;
+extern QueueHandle_t imu_capture_queue;
 
 bool wifi_init();
 bool lora_init();
@@ -68,6 +84,12 @@ bool imu_init();
 bool imu_i2c_bus_ready();
 IMUData imu_get_data();
 String imu_lora_json();
+IMUEvent imu_get_event();
+void imu_record_event(uint32_t event_id, float acceleration);
+void imu_complete_event_capture(uint32_t event_id, bool saved, const char *file_name);
+String imu_event_lora_json(uint32_t event_id, float acceleration, bool saved,
+                           const char *file_name);
+void lora_queue_imu_event(const String &event_json);
 void showSettings();
 
 void BME_read(uint8_t reg, uint8_t *buf, uint8_t len);
@@ -83,6 +105,7 @@ int cam_capture(uint8_t **jpg_buf);
 void cam_release(uint8_t *jpg_buf);
 bool sd_init();
 bool sd_save_buffer(const uint8_t *buf, size_t len, String &file_name);
+void imu_capture_task(void *pvParameters);
 
 void sensor_task(void *pvParameters);
 void web_task(void *pvParameters);

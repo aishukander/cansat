@@ -3,6 +3,20 @@
 
 HardwareSerial& Lora_Serial = Serial1;
 
+void lora_queue_imu_event(const String &event_json) {
+  if (lora_tx_queue == nullptr) {
+    Serial.println("LoRa TX queue is unavailable; IMU event was not sent.");
+    return;
+  }
+  String* event_tx_data = new String(event_json);
+  if (event_tx_data == nullptr) {
+    Serial.println("Failed to allocate IMU event LoRa TX data.");
+  } else if (xQueueSend(lora_tx_queue, &event_tx_data, portMAX_DELAY) != pdPASS) {
+    Serial.println("Failed to send IMU event to lora_tx_queue.");
+    delete event_tx_data;
+  }
+}
+
 void lora_return_task(void *pvParameters) {
   for (;;) {
     String* lora_tx_data = new String(local_readings_json());
@@ -34,6 +48,7 @@ void lora_return_task(void *pvParameters) {
         delete imu_tx_data;
       }
     }
+
     vTaskDelay(pdMS_TO_TICKS(2000));
   }
 }

@@ -6,6 +6,7 @@ QueueHandle_t sensor_queue = nullptr;
 QueueHandle_t light_queue = nullptr;
 QueueHandle_t lora_tx_queue = nullptr;
 QueueHandle_t lora_rx_queue = nullptr;
+QueueHandle_t imu_capture_queue = nullptr;
 
 void setup() {
   Serial.begin(115200);
@@ -64,6 +65,16 @@ void setup() {
     return;
   }
 
+  if (imu_ready) {
+    imu_capture_queue = xQueueCreate(5, sizeof(IMUCaptureRequest));
+    if (imu_capture_queue == nullptr) {
+      Serial.println("IMU capture queue creation failed, restarting...");
+      vTaskDelay(pdMS_TO_TICKS(1000));
+      ESP.restart();
+      return;
+    }
+  }
+
   gps_init();
 
   xTaskCreate(sensor_task, "Sensors", 2048, NULL, 1, NULL);
@@ -77,6 +88,13 @@ void setup() {
   }
   if (imu_ready && xTaskCreate(imu_task, "IMU", 3072, NULL, 1, NULL) != pdPASS) {
     Serial.println("IMU task creation failed, restarting...");
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    ESP.restart();
+    return;
+  }
+  if (imu_ready &&
+      xTaskCreate(imu_capture_task, "IMU_Capture", 4096, NULL, 1, NULL) != pdPASS) {
+    Serial.println("IMU capture task creation failed, restarting...");
     vTaskDelay(pdMS_TO_TICKS(1000));
     ESP.restart();
     return;

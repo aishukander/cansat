@@ -9,6 +9,8 @@ namespace {
 
 bool sd_ready = false;
 int sd_file_index = 1;
+SemaphoreHandle_t camera_mutex = nullptr;
+SemaphoreHandle_t sd_mutex = nullptr;
 
 }
 
@@ -61,6 +63,12 @@ bool cam_init(bool use_existing_i2c_bus) {
     Serial.printf("error: cam_init() with 0x%x\n", err);
     return false;
   }
+  camera_mutex = xSemaphoreCreateMutex();
+  if (camera_mutex == nullptr) {
+    Serial.println("Camera mutex creation failed.");
+    esp_camera_deinit();
+    return false;
+  }
   return true;
 }
 
@@ -71,10 +79,17 @@ int cam_capture(uint8_t **jpg_buf) {
   }
   *jpg_buf = nullptr;
 
+  if (camera_mutex == nullptr ||
+      xSemaphoreTake(camera_mutex, portMAX_DELAY) != pdTRUE) {
+    Serial.println("Camera mutex is unavailable.");
+    return -1;
+  }
+
   // Capture RGB565 frame, convert to JPEG, send to the client
   camera_fb_t *fb = esp_camera_fb_get();
   if (!fb) {
     Serial.println("error: cannot capture (cam_capture)");
+    xSemaphoreGive(camera_mutex);
     return -1;
   }  
   Serial.println("Captured");
@@ -82,6 +97,7 @@ int cam_capture(uint8_t **jpg_buf) {
   size_t jpg_len = 0;
   bool converted = frame2jpg(fb, 80, jpg_buf, &jpg_len);
   esp_camera_fb_return(fb);  //  release fb (MUST)
+  xSemaphoreGive(camera_mutex);
   if (!converted || *jpg_buf == nullptr || jpg_len == 0) {
     free(*jpg_buf);
     *jpg_buf = nullptr;
@@ -99,6 +115,11 @@ void cam_release(uint8_t *jpg_buf) {
 
 bool sd_init() {
   sd_ready = false;
+  if (sd_mutex == nullptr) sd_mutex = xSemaphoreCreateMutex();
+  if (sd_mutex == nullptr) {
+    Serial.println("SD mutex creation failed.");
+    return false;
+  }
   pinMode(bme_cs, OUTPUT);
   digitalWrite(bme_cs, HIGH);
   pinMode(sd_cs, OUTPUT);
@@ -137,6 +158,11 @@ bool sd_save_buffer(const uint8_t *buf, size_t len, String &file_name) {
     Serial.println("SD card is not ready or image data is invalid.");
     return false;
   }
+  if (sd_mutex == nullptr ||
+      xSemaphoreTake(sd_mutex, portMAX_DELAY) != pdTRUE) {
+    Serial.println("SD mutex is unavailable.");
+    return false;
+  }
 
   char path[24];
   while (sd_file_index <= last_sd_file_index) {
@@ -146,12 +172,14 @@ bool sd_save_buffer(const uint8_t *buf, size_t len, String &file_name) {
   }
   if (sd_file_index > last_sd_file_index) {
     Serial.println("No available SD image filename.");
+    xSemaphoreGive(sd_mutex);
     return false;
   }
 
   File file = SD.open(path, FILE_WRITE);
   if (!file) {
     Serial.printf("Failed to open %s for writing.\n", path);
+    xSemaphoreGive(sd_mutex);
     return false;
   }
 
@@ -160,11 +188,39 @@ bool sd_save_buffer(const uint8_t *buf, size_t len, String &file_name) {
   if (written != len) {
     SD.remove(path);
     Serial.println("Incomplete SD image write.");
+    xSemaphoreGive(sd_mutex);
     return false;
   }
 
   file_name = path;
   ++sd_file_index;
   Serial.printf("Saved image to %s\n", path);
+  xSemaphoreGive(sd_mutex);
   return true;
+}
+
+void imu_capture_task(void *pvParameters) {
+  IMUCaptureRequest request{};
+  for (;;) {
+    if (xQueueReceive(imu_capture_queue, &request, portMAX_DELAY) != pdPASS) {
+      continue;
+    }
+
+    uint8_t *jpg_buf = nullptr;
+    const int jpg_len = cam_capture(&jpg_buf);
+    String file_name;
+    const bool saved = jpg_len > 0 && jpg_buf != nullptr &&
+        sd_save_buffer(jpg_buf, static_cast<size_t>(jpg_len), file_name);
+    cam_release(jpg_buf);
+    imu_complete_event_capture(request.event_id, saved,
+                               saved ? file_name.c_str() : nullptr);
+    lora_queue_imu_event(imu_event_lora_json(
+        request.event_id, request.acceleration, saved,
+        saved ? file_name.c_str() : nullptr));
+    if (!saved) {
+      Serial.printf("IMU event %lu image capture or SD save failed.\n",
+                    static_cast<unsigned long>(request.event_id));
+    }
+  }
+
 }

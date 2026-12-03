@@ -74,6 +74,19 @@ String local_web_readings_json() {
   json += ",\"az\":";
   if (imu.valid) json += String(imu.acceleration_z, 2);
   else json += "null";
+  const IMUEvent event = imu_get_event();
+  json += ",\"event_id\":";
+  json += String(event.id);
+  json += ",\"event_acceleration\":";
+  if (event.id > 0) json += String(event.acceleration, 2);
+  else json += "null";
+  json += ",\"event_complete\":";
+  json += event.capture_complete ? "true" : "false";
+  json += ",\"event_saved\":";
+  json += event.saved ? "true" : "false";
+  json += ",\"event_file\":\"";
+  json += event.file_name;
+  json += "\"";
   json += "}";
   return json;
 }
@@ -95,6 +108,7 @@ const char index_html[] PROGMEM = R"rawliteral(
     .value { margin-top: .5rem; font-size: 2rem; font-weight: 650; }
     .gps-value { margin-top: .5rem; font-size: 1.25rem; font-weight: 600; }
     .status { color: #475569; }
+    .alert { padding: .75rem 1rem; border-radius: 8px; background: #fef3c7; color: #92400e; }
     .camera { margin-top: 2rem; }
     .camera img { display: block; width: 100%; max-width: 640px; min-height: 180px; margin-top: 1rem; object-fit: contain; background: #1e293b; border-radius: 12px; }
     button { padding: .75rem 1rem; border: 0; border-radius: 8px; background: #2563eb; color: white; font-size: 1rem; cursor: pointer; }
@@ -128,6 +142,7 @@ const char index_html[] PROGMEM = R"rawliteral(
       <article class="card"><div class="label">加速度 Y</div><div class="gps-value"><span id="imu-ay">--</span> m/s²</div></article>
       <article class="card"><div class="label">加速度 Z</div><div class="gps-value"><span id="imu-az">--</span> m/s²</div></article>
     </section>
+    <p id="imu-event" class="alert" role="status" aria-live="polite">尚未觸發加速度警報（連續超限滿 10 秒後拍照，之後每 10 秒一次）</p>
     <section class="camera">
       <h2>相機預覽</h2>
       <p id="camera-status" class="status">每 10 秒更新預覽</p>
@@ -164,6 +179,13 @@ const char index_html[] PROGMEM = R"rawliteral(
         show('imu-ax', data.ax, 2);
         show('imu-ay', data.ay, 2);
         show('imu-az', data.az, 2);
+        if (data.event_id > 0) {
+          const captureStatus = !data.event_complete ? '正在拍照並存入 SD 卡…' :
+            data.event_saved ? '已存入 SD 卡：' + data.event_file : '拍照或 SD 卡存檔失敗';
+          document.getElementById('imu-event').textContent =
+            '加速度超限事件 #' + data.event_id + '（' +
+            Number(data.event_acceleration).toFixed(2) + ' m/s²）— ' + captureStatus;
+        }
         status.textContent = '每 2 秒更新 · 最後更新：' + new Date().toLocaleTimeString();
       } catch (error) {
         status.textContent = '讀取資料失敗，將自動重試。';
