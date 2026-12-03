@@ -32,13 +32,25 @@ String local_readings_json() {
 namespace {
 
 WebServer server(web_port);
+WiFiServer event_server(web_port + 1);
 
-String local_web_readings_json() {
-  String json = local_readings_json();
-  json.remove(json.length() - 1);
+struct EventStreamClient {
+  WiFiClient client;
+  String sensor;
+  String gps;
+  String imu;
+  String event;
+  uint32_t last_heartbeat_ms = 0;
+};
 
+constexpr size_t max_event_clients = 3;
+EventStreamClient event_clients[max_event_clients];
+
+String local_gps_json() {
   const GPSData gps = gps_get_data();
-  json += ",\"gps_valid\":";
+  String json;
+  json.reserve(160);
+  json = "{\"gps_valid\":";
   json += gps.valid ? "true" : "false";
   json += ",\"latitude\":";
   if (gps.valid) json += String(gps.latitude, 6);
@@ -55,8 +67,15 @@ String local_web_readings_json() {
   json += ",\"satellites_used\":";
   if (gps.satellites_used_valid) json += String(gps.satellites_used);
   else json += "null";
+  json += "}";
+  return json;
+}
+
+String local_imu_json() {
   const IMUData imu = imu_get_data();
-  json += ",\"roll\":";
+  String json;
+  json.reserve(128);
+  json = "{\"roll\":";
   if (imu.valid) json += String(imu.roll, 1);
   else json += "null";
   json += ",\"pitch\":";
@@ -74,8 +93,15 @@ String local_web_readings_json() {
   json += ",\"az\":";
   if (imu.valid) json += String(imu.acceleration_z, 2);
   else json += "null";
+  json += "}";
+  return json;
+}
+
+String local_event_json() {
   const IMUEvent event = imu_get_event();
-  json += ",\"event_id\":";
+  String json;
+  json.reserve(128);
+  json = "{\"event_id\":";
   json += String(event.id);
   json += ",\"event_acceleration\":";
   if (event.id > 0) json += String(event.acceleration, 2);
@@ -86,9 +112,135 @@ String local_web_readings_json() {
   json += event.saved ? "true" : "false";
   json += ",\"event_file\":\"";
   json += event.file_name;
-  json += "\"";
+  json += "\"}";
+  return json;
+}
+
+String local_web_readings_json() {
+  String json = local_readings_json();
+  json.remove(json.length() - 1);
+  const String gps = local_gps_json();
+  const String imu = local_imu_json();
+  const String event = local_event_json();
+  json += ",";
+  json += gps.substring(1, gps.length() - 1);
+  json += ",";
+  json += imu.substring(1, imu.length() - 1);
+  json += ",";
+  json += event.substring(1, event.length() - 1);
   json += "}";
   return json;
+}
+
+bool send_event_frame(WiFiClient &client, const String &payload) {
+  String frame;
+  frame.reserve(payload.length() + 16);
+  frame = String(static_cast<unsigned long>(payload.length()), HEX);
+  frame += "\r\n";
+  frame += payload;
+  frame += "\r\n";
+  return client.print(frame) == frame.length();
+}
+
+bool send_event(WiFiClient &client, const char *name, const String &data) {
+  String payload;
+  payload.reserve(data.length() + 24);
+  payload = "event: ";
+  payload += name;
+  payload += "\ndata: ";
+  payload += data;
+  payload += "\n\n";
+  return send_event_frame(client, payload);
+}
+
+bool send_if_changed(EventStreamClient &stream, const char *name,
+                     const String &data, String &previous) {
+  if (data == previous) return true;
+  if (!send_event(stream.client, name, data)) return false;
+  previous = data;
+  return true;
+}
+
+void accept_event_client() {
+  WiFiClient incoming = event_server.available();
+  if (!incoming) return;
+
+  incoming.setTimeout(100);
+  const String request = incoming.readStringUntil('\n');
+  bool headers_complete = false;
+  for (int i = 0; i < 20 && incoming.connected(); ++i) {
+    const String header = incoming.readStringUntil('\n');
+    if (header.length() == 0 || header == "\r") {
+      headers_complete = true;
+      break;
+    }
+  }
+  if (!request.startsWith("GET /events ") || !headers_complete) {
+    incoming.print("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    incoming.stop();
+    return;
+  }
+
+  EventStreamClient *slot = nullptr;
+  for (EventStreamClient &stream : event_clients) {
+    if (!stream.client || !stream.client.connected()) {
+      slot = &stream;
+      break;
+    }
+  }
+  if (slot == nullptr) {
+    incoming.print("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    incoming.stop();
+    return;
+  }
+
+  incoming.print(
+      "HTTP/1.1 200 OK\r\n"
+      "Content-Type: text/event-stream\r\n"
+      "Cache-Control: no-cache\r\n"
+      "Access-Control-Allow-Origin: *\r\n"
+      "Transfer-Encoding: chunked\r\n"
+      "Connection: keep-alive\r\n\r\n");
+  slot->client = incoming;
+  slot->sensor = "";
+  slot->gps = "";
+  slot->imu = "";
+  slot->event = "";
+  slot->last_heartbeat_ms = millis();
+}
+
+void update_event_clients() {
+  static uint32_t last_update_ms = 0;
+  const uint32_t now = millis();
+  if (now - last_update_ms < 100) return;
+  last_update_ms = now;
+
+  const String sensor = local_readings_json();
+  const String gps = local_gps_json();
+  const String imu = local_imu_json();
+  const String event = local_event_json();
+  for (EventStreamClient &stream : event_clients) {
+    if (!stream.client || !stream.client.connected()) {
+      stream.client.stop();
+      continue;
+    }
+    if (!send_if_changed(stream, "sensor", sensor, stream.sensor) ||
+        !send_if_changed(stream, "gps", gps, stream.gps) ||
+        !send_if_changed(stream, "imu", imu, stream.imu) ||
+        !send_if_changed(stream, "event", event, stream.event)) {
+      Serial.println("Sensor event stream write failed.");
+      stream.client.stop();
+      continue;
+    }
+    if (now - stream.last_heartbeat_ms >= 15000) {
+      if (!send_event_frame(stream.client, ": keepalive\n\n")) {
+        Serial.println("Sensor event stream heartbeat failed.");
+        stream.client.stop();
+        continue;
+      }
+      stream.last_heartbeat_ms = now;
+    }
+  }
 }
 
 const char index_html[] PROGMEM = R"rawliteral(
@@ -156,41 +308,59 @@ const char index_html[] PROGMEM = R"rawliteral(
         value === null ? '--' : Number(value).toFixed(digits);
     };
 
-    async function updateReadings() {
-      const status = document.getElementById('status');
-      try {
-        const response = await fetch('/data', { cache: 'no-store' });
-        if (!response.ok) throw new Error('HTTP ' + response.status);
-        const data = await response.json();
-        show('pressure', data.pressure, 2);
-        show('temperature', data.temperature, 1);
-        show('humidity', data.humidity, 1);
-        show('light', data.light, 0);
-        show('latitude', data.latitude, 6);
-        show('longitude', data.longitude, 6);
-        show('altitude', data.altitude, 1);
-        const satellitesUsed = data.satellites_used ?? '--';
-        const satellitesInView = data.satellites_in_view ?? '--';
-        document.getElementById('satellites-summary').textContent =
-          satellitesUsed + '/' + satellitesInView;
-        show('imu-roll', data.roll, 1);
-        show('imu-pitch', data.pitch, 1);
-        show('imu-yaw', data.yaw, 1);
-        show('imu-ax', data.ax, 2);
-        show('imu-ay', data.ay, 2);
-        show('imu-az', data.az, 2);
-        if (data.event_id > 0) {
-          const captureStatus = !data.event_complete ? '正在拍照並存入 SD 卡…' :
-            data.event_saved ? '已存入 SD 卡：' + data.event_file : '拍照或 SD 卡存檔失敗';
-          document.getElementById('imu-event').textContent =
-            '加速度超限事件 #' + data.event_id + '（' +
-            Number(data.event_acceleration).toFixed(2) + ' m/s²）— ' + captureStatus;
+    const status = document.getElementById('status');
+    const readings = new EventSource('http://' + location.hostname + ':81/events');
+
+    function onReading(name, update) {
+      readings.addEventListener(name, message => {
+        try {
+          update(JSON.parse(message.data));
+          status.textContent = '即時更新 · 最後收到：' + new Date().toLocaleTimeString();
+        } catch (error) {
+          status.textContent = '資料解析失敗，等待下一筆更新。';
         }
-        status.textContent = '每 2 秒更新 · 最後更新：' + new Date().toLocaleTimeString();
-      } catch (error) {
-        status.textContent = '讀取資料失敗，將自動重試。';
-      }
+      });
     }
+
+    readings.onopen = () => {
+      status.textContent = '即時資料連線已建立';
+    };
+    readings.onerror = () => {
+      status.textContent = '即時資料連線中斷，正在重新連線…';
+    };
+
+    onReading('sensor', data => {
+      show('pressure', data.pressure, 2);
+      show('temperature', data.temperature, 1);
+      show('humidity', data.humidity, 1);
+      show('light', data.light, 0);
+    });
+    onReading('gps', data => {
+      show('latitude', data.latitude, 6);
+      show('longitude', data.longitude, 6);
+      show('altitude', data.altitude, 1);
+      const satellitesUsed = data.satellites_used ?? '--';
+      const satellitesInView = data.satellites_in_view ?? '--';
+      document.getElementById('satellites-summary').textContent =
+        satellitesUsed + '/' + satellitesInView;
+    });
+    onReading('imu', data => {
+      show('imu-roll', data.roll, 1);
+      show('imu-pitch', data.pitch, 1);
+      show('imu-yaw', data.yaw, 1);
+      show('imu-ax', data.ax, 2);
+      show('imu-ay', data.ay, 2);
+      show('imu-az', data.az, 2);
+    });
+    onReading('event', data => {
+      if (data.event_id > 0) {
+        const captureStatus = !data.event_complete ? '正在拍照並存入 SD 卡…' :
+          data.event_saved ? '已存入 SD 卡：' + data.event_file : '拍照或 SD 卡存檔失敗';
+        document.getElementById('imu-event').textContent =
+          '加速度超限事件 #' + data.event_id + '（' +
+          Number(data.event_acceleration).toFixed(2) + ' m/s²）— ' + captureStatus;
+      }
+    });
 
     const photo = document.getElementById('camera-image');
     const cameraStatus = document.getElementById('camera-status');
@@ -236,8 +406,6 @@ const char index_html[] PROGMEM = R"rawliteral(
       }
     }
 
-    updateReadings();
-    setInterval(updateReadings, 2000);
     updatePreview();
     setInterval(updatePreview, 10000);
     document.getElementById('capture-button').addEventListener('click', capturePhoto);
@@ -246,9 +414,24 @@ const char index_html[] PROGMEM = R"rawliteral(
 </html>
 )rawliteral";
 
+void handleSensorReadings() {
+  server.send(200, "application/json", local_readings_json());
+}
+
+void handleGpsReadings() {
+  server.send(200, "application/json", local_gps_json());
+}
+
+void handleImuReadings() {
+  server.send(200, "application/json", local_imu_json());
+}
+
+void handleEventReadings() {
+  server.send(200, "application/json", local_event_json());
+}
+
 void handleReadings() {
-  const String json = local_web_readings_json();
-  server.send(200, "application/json", json);
+  server.send(200, "application/json", local_web_readings_json());
 }
 
 void sendCameraImage(bool saveToSd) {
@@ -292,13 +475,20 @@ void web_task(void *pvParameters) {
   server.on("/", HTTP_GET, []() {
     server.send_P(200, "text/html; charset=utf-8", index_html);
   });
+  server.on("/data/sensor", HTTP_GET, handleSensorReadings);
+  server.on("/data/gps", HTTP_GET, handleGpsReadings);
+  server.on("/data/imu", HTTP_GET, handleImuReadings);
+  server.on("/data/event", HTTP_GET, handleEventReadings);
   server.on("/data", HTTP_GET, handleReadings);
   server.on("/preview", HTTP_GET, handlePreview);
   server.on("/capture", HTTP_GET, handleCapture);
   server.begin();
+  event_server.begin();
 
   for (;;) {
     server.handleClient();
+    accept_event_client();
+    update_event_clients();
     vTaskDelay(10 / portTICK_PERIOD_MS);
   }
 }
