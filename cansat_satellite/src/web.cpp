@@ -142,7 +142,7 @@ const char index_html[] PROGMEM = R"rawliteral(
       <article class="card"><div class="label">加速度 Y</div><div class="gps-value"><span id="imu-ay">--</span> m/s²</div></article>
       <article class="card"><div class="label">加速度 Z</div><div class="gps-value"><span id="imu-az">--</span> m/s²</div></article>
     </section>
-    <p id="imu-event" class="alert" role="status" aria-live="polite">尚未觸發加速度警報（連續超限滿 10 秒後拍照，之後每 10 秒一次）</p>
+    <p id="imu-event" class="alert" role="status" aria-live="polite">尚未觸發加速度警報（超限活動達設定時間後拍照，之後依設定間隔重拍；短暫低於門檻不會重置）</p>
     <section class="camera">
       <h2>相機預覽</h2>
       <p id="camera-status" class="status">每 10 秒更新預覽</p>

@@ -24,6 +24,7 @@ constexpr uint8_t lora_channel = 0x01;
 constexpr uint32_t wifi_connect_timeout_ms = 20000;
 constexpr float imu_acceleration_limit_m_s2 = 4.0f;
 constexpr uint32_t imu_capture_interval_ms = 10000;
+constexpr uint32_t imu_activity_timeout_ms = 500;
 
 const uint8_t web_port = 80;
 const int last_sd_file_index = 9999;

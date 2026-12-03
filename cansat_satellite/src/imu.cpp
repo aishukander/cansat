@@ -228,6 +228,7 @@ void imu_task(void *pvParameters) {
   bool read_error_reported = false;
   bool over_limit_timer_started = false;
   uint32_t last_capture_ms = 0;
+  uint32_t last_over_limit_ms = 0;
   uint32_t event_id = 0;
 
   for (;;) {
@@ -293,6 +294,12 @@ void imu_task(void *pvParameters) {
                 updated.acceleration_z * updated.acceleration_z);
       const uint32_t now_ms = millis();
       if (acceleration_magnitude > imu_acceleration_limit_m_s2) {
+        if (over_limit_timer_started &&
+            static_cast<uint32_t>(now_ms - last_over_limit_ms) >=
+                imu_activity_timeout_ms) {
+          over_limit_timer_started = false;
+        }
+        last_over_limit_ms = now_ms;
         if (!over_limit_timer_started) {
           over_limit_timer_started = true;
           last_capture_ms = now_ms;
@@ -310,7 +317,9 @@ void imu_task(void *pvParameters) {
                 imu_event_lora_json(event_id, acceleration_magnitude, false, nullptr));
           }
         }
-      } else {
+      } else if (over_limit_timer_started &&
+                 static_cast<uint32_t>(now_ms - last_over_limit_ms) >=
+                     imu_activity_timeout_ms) {
         over_limit_timer_started = false;
       }
     } else if (!read_error_reported) {
