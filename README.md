@@ -99,7 +99,7 @@ flowchart LR
 - `imu_task` starts only when MPU6050 initialization succeeds. The image-capture worker also accepts remote capture requests, even if the IMU is unavailable.
 - The client webpage's remote-capture button sends `CMD,CAPTURE,id` over LoRa and retries every three seconds until it receives the final capture result. The satellite acknowledges accepted requests, deduplicates retries, and replays cached results so a lost response does not trigger another capture. The client can issue another request after it receives the save result.
 
-## Hardware connections
+## Satellite hardware connections
 
 ```mermaid
 flowchart TB
@@ -136,7 +136,19 @@ flowchart TB
 | LoRa module | `Serial1` at 9600 baud; module TX/RX connect to board `RX`/`TX`; mode pins `M0=D10`, `M1=D11`; AUX is not connected |
 | Camera | GPIO pin map below; SCCB uses GPIO 1/2 and shares `Wire1` when the IMU bus is initialized |
 
-### Client LoRa connections
+Camera GPIO assignment:
+
+| Camera signal | ESP32-S3 GPIO |
+| --- | ---: |
+| D0–D7 | 39, 40, 41, 4, 7, 8, 46, 48 |
+| XCLK | 45 |
+| PCLK | 5 |
+| VSYNC | 6 |
+| HREF | 42 |
+| SCCB SDA / SCL | 1 / 2 |
+| PWDN / RESET | Not connected (`-1`) |
+
+### Client hardware connections
 
 ```mermaid
 flowchart TB
@@ -155,18 +167,6 @@ flowchart TB
 | LoRa mode pins | `M0=D10`, `M1=D11`; both are set HIGH during configuration and LOW for normal transmission |
 | LoRa AUX | Not connected |
 | Ground | Connect client and LoRa module grounds together |
-
-Camera GPIO assignment:
-
-| Camera signal | ESP32-S3 GPIO |
-| --- | ---: |
-| D0–D7 | 39, 40, 41, 4, 7, 8, 46, 48 |
-| XCLK | 45 |
-| PCLK | 5 |
-| VSYNC | 6 |
-| HREF | 42 |
-| SCCB SDA / SCL | 1 / 2 |
-| PWDN / RESET | Not connected (`-1`) |
 
 The LoRa module is configured with address high byte `0x00`, group `0x01`, and channel `0x01` in `include/Module.h`.
 
