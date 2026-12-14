@@ -14,7 +14,23 @@ Create the ignored credentials header from the template, then edit it:
 cp include/secrets.example.h include/secrets.h
 ```
 
-Build, upload, and open the serial monitor.
+### Build and run
+
+Upload the satellite firmware:
+
+```sh
+cd cansat_satellite
+~/.platformio/penv/bin/platformiorun -t upload
+~/.platformio/penv/bin/platformio device monitor
+```
+
+In another terminal, upload the client firmware:
+
+```sh
+cd cansat_client
+~/.platformio/penv/bin/platformio run -t upload
+~/.platformio/penv/bin/platformio device monitor
+```
 
 The device prints its Wi-Fi IP address during startup. Open `http://<device-ip>/` to use the dashboard. Do not commit `include/secrets.h`.
 
