@@ -136,6 +136,26 @@ flowchart TB
 | LoRa module | `Serial1` at 9600 baud; module TX/RX connect to board `RX`/`TX`; mode pins `M0=D10`, `M1=D11`; AUX is not connected |
 | Camera | GPIO pin map below; SCCB uses GPIO 1/2 and shares `Wire1` when the IMU bus is initialized |
 
+### Client LoRa connections
+
+```mermaid
+flowchart TB
+  client["FireBeetle 2 ESP32-S3<br/>CanSat client"]
+  radio["LoRa module"]
+  browser["Dashboard browser"]
+
+  client <-->|"Serial1, 9600 baud<br/>module TXD to board RX<br/>board TX to module RXD"| radio
+  client -->|"D10 to M0<br/>D11 to M1"| radio
+  client <-->|"Wi-Fi / HTTP"| browser
+```
+
+| Device or signal | Client connection |
+| --- | --- |
+| LoRa UART | `Serial1` at 9600 baud; module `TXD` to board `RX`, module `RXD` to board `TX` |
+| LoRa mode pins | `M0=D10`, `M1=D11`; both are set HIGH during configuration and LOW for normal transmission |
+| LoRa AUX | Not connected |
+| Ground | Connect client and LoRa module grounds together |
+
 Camera GPIO assignment:
 
 | Camera signal | ESP32-S3 GPIO |
