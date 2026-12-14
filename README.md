@@ -136,6 +136,8 @@ flowchart TB
 | LoRa module | `Serial1` at 9600 baud; module TX/RX connect to board `RX`/`TX`; mode pins `M0=D10`, `M1=D11`; AUX is not connected |
 | Camera | GPIO pin map below; SCCB uses GPIO 1/2 and shares `Wire1` when the IMU bus is initialized |
 
+The LoRa module is configured with address high byte `0x00`, group `0x01`, and channel `0x01` in `include/Module.h`.
+
 Camera GPIO assignment:
 
 | Camera signal | ESP32-S3 GPIO |
